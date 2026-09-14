@@ -627,10 +627,35 @@ class CrossSlip:
         tau_f_cs    : friction stress on cross-slip plane [Pa] (default 0.0)
     The thermal-activation branch is gated on tau_P_cs > 0 and eps_dot_exp > 0
     and L0_ref > 0 (see cross_slip_serial.cpp / cross_slip_parallel.h).
+
+    cross_slip_mode='FCCWansheng': thermally-activated FCC cross-slip
+    (cross_slip_fcc_wansheng.h, Hussein et al. Acta Mater. 85 (2015) 180-190).
+    Requires FCC crystal and use_glide_planes=1. Optional kwargs map onto
+    CrossSlipFCCWansheng_Params (see _WANSHENG_PARAM_KEYS):
+        temperature                 : [K] (default 300.0)
+        evalFrequency               : steps between evaluations (default 1)
+        {bulk,hirth,glideLock,lcLock}ActivationEnergy : E_a [J] (e.g. 0.8 eV -> 0.8*1.602e-19)
+        {bulk,hirth,glideLock,lcLock}ActivationVolume : V_a in units of b^3
+        {bulk,hirth,glideLock,lcLock}AttemptFrequency : nu [1/s]
+        {bulk,hirth,glideLock,lcLock}ReferenceLength  : L_ref [b]
+        {hirth,glideLock,lcLock}EffectiveLength       : [m]
+        screwAngleTolerance         : [deg] (default 15.0)
+        minChainSegments            : min segments per screw chain (default 4)
+    Unknown kwargs raise ValueError in this mode.
     """
     _BCC_PARAM_KEYS = ('kT', 'bT', 'delta_H_cs', 'tau_P_cs', 'p_shape', 'q_shape',
                        'delta_S_cs', 'omega_D', 'eps_dot_sim', 'eps_dot_exp',
                        'L0_ref', 'tau_f_cs')
+    _WANSHENG_PARAM_KEYS = ('temperature', 'evalFrequency',
+                            'bulkActivationEnergy', 'bulkActivationVolume',
+                            'bulkAttemptFrequency', 'bulkReferenceLength',
+                            'hirthActivationEnergy', 'hirthActivationVolume',
+                            'hirthAttemptFrequency', 'hirthReferenceLength', 'hirthEffectiveLength',
+                            'glideLockActivationEnergy', 'glideLockActivationVolume',
+                            'glideLockAttemptFrequency', 'glideLockReferenceLength', 'glideLockEffectiveLength',
+                            'lcLockActivationEnergy', 'lcLockActivationVolume',
+                            'lcLockAttemptFrequency', 'lcLockReferenceLength', 'lcLockEffectiveLength',
+                            'screwAngleTolerance', 'minChainSegments')
 
     def __init__(self, state: dict, cross_slip_mode: str='ForceBasedParallel', **kwargs) -> None:
         self.cross_slip_mode = cross_slip_mode
@@ -639,12 +664,23 @@ class CrossSlip:
         force_module = get_module_arg('CrossSlip::'+self.cross_slip_mode, kwargs, 'force')
         force, self.force_python = get_exadis_force(force_module, state, params)
 
-        bcc_p = pyexadis.CrossSlipSerial_BCCParams()
-        for key in self._BCC_PARAM_KEYS:
-            if key in kwargs:
-                setattr(bcc_p, key, kwargs[key])
-        self.cross_slip = pyexadis.make_cross_slip(cross_slip_mode, params=params,
-                                                   force=force, bcc_params=bcc_p)
+        if cross_slip_mode == 'FCCWansheng':
+            unknown = set(kwargs) - {'force'} - set(self._WANSHENG_PARAM_KEYS)
+            if unknown:
+                raise ValueError('CrossSlip::FCCWansheng: unknown parameter(s) %s' % sorted(unknown))
+            cs_p = pyexadis.CrossSlipFCCWansheng_Params()
+            for key in self._WANSHENG_PARAM_KEYS:
+                if key in kwargs:
+                    setattr(cs_p, key, kwargs[key])
+            self.cross_slip = pyexadis.make_cross_slip_fcc_wansheng(params=params,
+                                                                    force=force, fcc_params=cs_p)
+        else:
+            bcc_p = pyexadis.CrossSlipSerial_BCCParams()
+            for key in self._BCC_PARAM_KEYS:
+                if key in kwargs:
+                    setattr(bcc_p, key, kwargs[key])
+            self.cross_slip = pyexadis.make_cross_slip(cross_slip_mode, params=params,
+                                                       force=force, bcc_params=bcc_p)
         
     def Handle(self, N: DisNetManager, state: dict) -> None:
         G = N.get_disnet(ExaDisNet)
