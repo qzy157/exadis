@@ -45,7 +45,10 @@ endif()
 
 set(EXADIS_MACROS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macros")
 
-project(ExaDiS LANGUAGES CXX)
+project(ExaDiS
+    VERSION 0.2.0
+    LANGUAGES CXX
+)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
@@ -79,6 +82,10 @@ if(EXADIS_FFT)
     elseif(Kokkos_ENABLE_HIP)
         message(STATUS "Requiring hipFFT")
         set(FFT_LIB hipfft)
+    elseif(Kokkos_ENABLE_SYCL)
+        message(STATUS "Requiring MKL FFT")
+        find_package(MKL CONFIG REQUIRED PATHS $ENV{MKLROOT})
+        set(FFT_LIB MKL::MKL_SYCL::DFT)
     else()
         message(STATUS "Requiring FFTW")
         set(FFT_INC_DIR ${FFTW_INC_DIR})

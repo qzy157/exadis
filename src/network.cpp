@@ -19,7 +19,7 @@ namespace ExaDiS {
  *-------------------------------------------------------------------------*/
 bool SerialDisNet::constrained_node(int i)
 {
-    if (conn[i].num != 2 || nodes[i].constraint == PINNED_NODE) return 1;
+    if (conn[i].num != 2 || nodes[i].constraint != UNCONSTRAINED) return 1;
     /*
     SlipPlane plane0 = network->links[conn[i][0].link].plane;
     SlipPlane plane1 = network->links[conn[i][1].link].plane;
@@ -208,6 +208,7 @@ bool SerialDisNet::merge_nodes_position(int n1, int n2, const Vec3& pos, Mat33& 
     // Update the plastic strain as needed
     Mat33 dEp_updt = Mat33().zero();
     update_node_plastic_strain(n1, nodes[n1].pos, pos, dEp_updt);
+    nodes[n1].pos = pos; // update n1 to avoid double counting in dEp
     update_node_plastic_strain(n2, nodes[n2].pos, pos, dEp_updt);
     
     // Update nodes connectivity
@@ -243,7 +244,7 @@ bool SerialDisNet::merge_nodes_position(int n1, int n2, const Vec3& pos, Mat33& 
     // The merge would create a node with too many connections.
     // Revert the merge by restoring the original nodes.
     if (error) {
-        ExaDiS_log("Error: MAX_CONN = %d exceeded during merge_node()\n", MAX_CONN);
+        ExaDiS_log("Warning: MAX_CONN = %d exceeded during merge_node()\n", MAX_CONN);
         restore_node(saved_node1);
         restore_node(saved_node2);
     } else {
@@ -416,8 +417,17 @@ void SerialDisNet::purge_network()
  *                  breadth first search graph traversal algorithm.
  *
  *-------------------------------------------------------------------------*/
-SerialDisNet::DisLinks SerialDisNet::physical_links()
+SerialDisNet::DisLinks SerialDisNet::physical_links(std::vector<int> physical_nodes)
 {
+    if (physical_nodes.size() > 0) {
+        if (physical_nodes.size() != number_of_nodes())
+            ExaDiS_fatal("Error: physical_nodes must have the same size as the number of nodes\n");
+    } else {
+        physical_nodes.resize(number_of_nodes());
+        for (int n = 0; n < number_of_nodes(); n++)
+            physical_nodes[n] = !discretization_node(n);
+    }
+
     DisLinks dislinks;
     dislinks.segs_link.resize(number_of_segs());
     std::vector<int> visited(number_of_nodes(), -1);
@@ -429,7 +439,7 @@ SerialDisNet::DisLinks SerialDisNet::physical_links()
     std::vector<int> curlink;
     std::vector<int> curnode;
     for (int n = 0; n < number_of_nodes(); n++) {
-        if (discretization_node(n)) continue;
+        if (!physical_nodes[n]) continue;
         int ni;
         if (visited[n] == -1) {
             np++;
@@ -448,7 +458,7 @@ SerialDisNet::DisLinks SerialDisNet::physical_links()
                 curnode.push_back(nn);
                 dislinks.segs_link[il] = nl;
                 int prev = n;
-                if (!discretization_node(nn)) {
+                if (physical_nodes[nn]) {
                     np++;
                     nni = np-1;
                     dislinks.links_segs.push_back(curlink);
@@ -460,7 +470,7 @@ SerialDisNet::DisLinks SerialDisNet::physical_links()
                 } else {
                     visited[nn] = 1;
                 }
-                while (discretization_node(nn)) {
+                while (!physical_nodes[nn]) {
                     for (int l = 0; l < conn[nn].num; l++) {
                         if (conn[nn].node[l] != prev || l == conn[nn].num-1) {
                             prev = nn;
@@ -472,7 +482,7 @@ SerialDisNet::DisLinks SerialDisNet::physical_links()
                     curlink.push_back(ilp);
                     curnode.push_back(nn);
                     dislinks.segs_link[ilp] = nl;
-                    if (!discretization_node(nn)) {
+                    if (physical_nodes[nn]) {
                         if (visited[nn] == -1) {
                             np++;
                             nni = np-1;
@@ -491,7 +501,7 @@ SerialDisNet::DisLinks SerialDisNet::physical_links()
                 }
             } else {
                 nni = visited[nn];
-                if (!discretization_node(nn) && nn > n) {
+                if (physical_nodes[nn] && nn > n) {
                     curlink.push_back(il);
                     dislinks.links_segs.push_back(curlink);
                     curlink.clear();
@@ -517,7 +527,7 @@ SerialDisNet::DisLinks SerialDisNet::physical_links()
     
     // Loop over infinite lines and closed loops (minor graph components)
     for (int n = 0; n < number_of_nodes(); n++) {
-        if (visited[n] == -1 && discretization_node(n)) {
+        if (visited[n] == -1 && !physical_nodes[n]) {
             np++;
             int ni = np-1;
             visited[n] = ni;
@@ -574,10 +584,12 @@ double SerialDisNet::dislocation_density(double burgmag)
  *                  Export the network in ParaDiS data format
  *
  *-------------------------------------------------------------------------*/
-void SerialDisNet::write_data(std::string filename)
+void SerialDisNet::write_data(std::string filename, bool verbose)
 {
-    ExaDiS_log("Writing configuration in legacy data format\n");
-    ExaDiS_log(" Output file: %s\n", filename.c_str());
+    if (verbose) {
+        ExaDiS_log("Writing configuration in legacy data format\n");
+        ExaDiS_log(" Output file: %s\n", filename.c_str());
+    }
     
     if (conn.empty())
         generate_connectivity();

@@ -23,9 +23,13 @@ Implements utility functions for the ExaDiS python binding
 * read_paradis()
 * write_data()
 * write_vtk()
+* write_ca()
+* read_hdf5()
+* write_hdf5()
 
 Nicolas Bertin
 bertin1@llnl.gov
+
 """
 
 import numpy as np
@@ -915,3 +919,291 @@ def write_vtk(N: DisNetManager, vtkfile: str, segprops={}, pbc_wrap=True,
             n_edge  = int(np.sum(angles >= 60.0))
             print("  screw: %d  mixed: %d  edge: %d" % (n_screw, n_mixed, n_edge))
         print("VTK written: %s" % vtkfile)
+
+def write_ca(N: DisNetManager, cafile: str, crystal: str, Rorient: np.ndarray=np.eye(3), scale: float=1.0):
+    """ Write dislocation network in ca format
+    """
+    if not crystal.lower() in ['bcc', 'fcc']:
+        raise ValueError("Error: write_ca() function only supports bcc and fcc crystals")
+    
+    # Open output file
+    f = open(cafile, 'w')
+    
+    # Print network nodes and segments into file
+    f.write("CA_FILE_VERSION 7\n")
+    f.write("CA_LIB_VERSION 1.3.0\n")
+    f.write("METADATA SIMULATION_TIMESTEP 0\n")
+    f.write("STRUCTURE_TYPES 1\n")
+    f.write("STRUCTURE_TYPE 1\n")
+    bscale = 1.0
+    if crystal.lower() == 'bcc':
+        bscale = np.sqrt(3.0)/2.0
+        f.write("NAME bcc\n")
+        f.write("BURGERS_VECTOR_FAMILIES 3\n")
+        f.write("BURGERS_VECTOR_FAMILY ID 1\n")
+        f.write("1/2<111>\n")
+        f.write("0.5 0.5 0.5\n")
+        f.write("0 1 0\n")
+        f.write("BURGERS_VECTOR_FAMILY ID 2\n")
+        f.write("<100>\n")
+        f.write("1.0 0.0 0.0\n")
+        f.write("1 0.3 0.8\n")
+        f.write("BURGERS_VECTOR_FAMILY ID 3\n")
+        f.write("<110>\n")
+        f.write("1.0 1.0 0.0\n")
+        f.write("0.2 0.5 1.0\n")
+    elif crystal.lower() == 'fcc':
+        bscale = np.sqrt(2.0)/2.0
+        f.write("NAME fcc\n")
+        f.write("BURGERS_VECTOR_FAMILIES 3\n")
+        f.write("BURGERS_VECTOR_FAMILY ID 1\n")
+        f.write("1/2<110> (Perfect)\n")
+        f.write("0.5 0.5 0.0\n")
+        f.write("0.2 0.2 1.0\n")
+        f.write("BURGERS_VECTOR_FAMILY ID 2\n")
+        f.write("1/6<112> (Shockley)\n")
+        f.write("0.1666667 0.1666667 0.3333334\n")
+        f.write("0.0 1.0 0.0\n")
+        f.write("BURGERS_VECTOR_FAMILY ID 3\n")
+        f.write("1/6<110> (Stair-rod)\n")
+        f.write("0.1666667 0.1666667 0.0\n")
+        f.write("1.0 0.0 1.0\n")
+        f.write("BURGERS_VECTOR_FAMILY ID 4\n")
+        f.write("1/3<001> (Hirth)\n")
+        f.write("0.3333334 0.0 0.0\n")
+        f.write("1.0 1.0 0.0\n")
+        f.write("BURGERS_VECTOR_FAMILY ID 5\n")
+        f.write("1/3<111> (Frank)\n")
+        f.write("0.3333334 0.3333334 0.3333334\n")
+        f.write("0.0 1.0 1.0\n")
+    f.write("END_STRUCTURE_TYPE\n")
+    
+    cell = N.get_disnet(ExaDisNet).cell
+    origin = scale*np.array(cell.origin)
+    H = scale*np.array(cell.h)
+    f.write("SIMULATION_CELL_ORIGIN %f %f %f\n" % tuple(origin))
+    f.write("SIMULATION_CELL_MATRIX\n")
+    f.write("%f %f %f\n" % (H[0][0], H[0][1], H[0][2]))
+    f.write("%f %f %f\n" % (H[1][0], H[1][1], H[1][2]))
+    f.write("%f %f %f\n" % (H[2][0], H[2][1], H[2][2]))
+    
+    f.write("PBC_FLAGS %d %d %d\n" % tuple(cell.is_periodic()))
+    
+    Rorient = Rorient / np.linalg.norm(Rorient, axis=1)[:,None]
+    Rinv = np.linalg.inv(Rorient)
+    f.write("CLUSTERS 1\n")
+    f.write("CLUSTER 1\n")
+    f.write("CLUSTER_STRUCTURE 1\n")
+    f.write("CLUSTER_ORIENTATION\n")
+    f.write("%f %f %f\n" % (Rorient[0][0], Rorient[0][1], Rorient[0][2]))
+    f.write("%f %f %f\n" % (Rorient[1][0], Rorient[1][1], Rorient[1][2]))
+    f.write("%f %f %f\n" % (Rorient[2][0], Rorient[2][1], Rorient[2][2]))
+    f.write("CLUSTER_COLOR 1 1 1\n")
+    f.write("CLUSTER_SIZE 0\n")
+    f.write("END_CLUSTER\n")
+    
+    # Extract all network data at once
+    net = N.get_disnet(ExaDisNet).net
+    physlinks = net.physical_links()
+    num_links = physlinks.number_of_links
+    links_segs = physlinks.links_segs
+    links_nodes = physlinks.links_nodes
+    segs_link = np.asarray(physlinks.segs_link, dtype=int)
+
+    nodes_arr = np.asarray(net.get_nodes_array(), dtype=float).reshape(-1, 6)
+    segs_arr = np.asarray(net.get_segs_array(), dtype=float).reshape(-1, 8)
+    rn = nodes_arr[:,2:5]
+    segs_n1 = segs_arr[:,0].astype(int)
+    segs_n2 = segs_arr[:,1].astype(int)
+    segs_burg = segs_arr[:,2:5]
+    num_nodes = rn.shape[0]
+
+    # Flatten links data
+    nlink_nodes = np.array([len(l) for l in links_nodes], dtype=int)
+    link_start = np.concatenate(([0], np.cumsum(nlink_nodes)))
+    flat_nodes = np.fromiter((n for l in links_nodes for n in l), dtype=int, count=int(link_start[-1]))
+    seg0 = np.array([l[0] for l in links_segs], dtype=int)
+    nlink_segs = np.array([len(l) for l in links_segs], dtype=int)
+    endnodes = np.stack((flat_nodes[link_start[:-1]], flat_nodes[link_start[1:]-1]), axis=1)
+
+    # Burgers vectors in the crystal frame, sense along the link
+    order = np.where(endnodes[:,0] == segs_n1[seg0], 1.0, -1.0)
+    burgs = order[:,None] * bscale * np.matmul(segs_burg[seg0], Rinv.T)
+
+    # Unwrapped node positions along each link
+    pos = rn[flat_nodes]
+    dr = np.zeros_like(pos)
+    if pos.shape[0] > 1:
+        pprev, pcur = pos[:-1], pos[1:]
+        dr[1:] = np.array(cell.closest_image(Rref=pprev, R=pcur)).reshape(-1, 3) - pprev
+    if num_links > 0:
+        first = link_start[:-1]
+        dr[first] = np.array(cell.pbc_fold(pos[first])).reshape(-1, 3)
+
+    lines = ["DISLOCATIONS %d\n" % num_links]
+    for i in range(num_links):
+        lines.append("%d\n%f %f %f\n1\n%d\n" % (i, *burgs[i], nlink_segs[i]+1))
+        posi = scale * np.cumsum(dr[link_start[i]:link_start[i+1]], axis=0)
+        lines.append("".join("%f %f %f\n" % tuple(p) for p in posi))
+    f.write("".join(lines))
+
+    # Sorted list of links connected to each node
+    node_links = [[] for _ in range(num_nodes)]
+    for s, (n1, n2) in enumerate(zip(segs_n1, segs_n2)):
+        l = segs_link[s]
+        node_links[n1].append(l)
+        node_links[n2].append(l)
+    for nl in node_links: nl.sort()
+
+    cyclicIndex = np.zeros(num_nodes, dtype=int)
+
+    lines = ["DISLOCATION_JUNCTIONS\n"]
+    pairs = []
+    for i in range(num_links):
+        for j in range(2):
+            ni = endnodes[i][1-j]
+            connlist = node_links[ni]
+            cyclicIndex[ni] += 1
+            dislocid = connlist[cyclicIndex[ni] % len(connlist)]
+            e0, e1 = endnodes[dislocid]
+            if e0 == ni:
+                ie = 0
+            elif e1 == ni:
+                ie = 1
+            else:
+                raise ValueError("Error: cannot find matching end node in write_ca()")
+            if e0 == e1: ie = j
+            lines.append("%d %d\n" % (ie, dislocid))
+        # Check node pairing
+        pairs.append((ni, endnodes[dislocid][ie]))
+    f.write("".join(lines))
+    f.close()
+
+    if len(pairs) > 0:
+        pairs = np.array(pairs, dtype=int)
+        r0 = rn[pairs[:,0]]
+        r1 = np.array(cell.closest_image(Rref=r0, R=rn[pairs[:,1]])).reshape(-1, 3)
+        alias_dist = np.linalg.norm(r1-r0, axis=1)
+        for k in np.where(alias_dist > 0.1)[0]:
+            print(" Warning: junction nodes %d and %d are not overlapping, dist = %f\n" % (*pairs[k], alias_dist[k]))
+
+
+def _import_h5py():
+    """Import h5py or raise an informative error if unavailable
+    """
+    try:
+        import h5py
+    except ImportError:
+        raise ImportError('h5py is required for HDF5 I/O. '
+                          'Install it with `pip install h5py`.') from None
+    return h5py
+
+def _attr_to_python(value):
+    """Convert an HDF5 attribute value read by h5py to a plain Python value
+    """
+    if isinstance(value, bytes):
+        return value.decode()
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, np.ndarray) and value.dtype.kind in ('O', 'S'):
+        # h5py returns string lists as object (or bytes) arrays
+        return [v.decode() if isinstance(v, bytes) else v for v in value.tolist()]
+    return value
+
+def write_hdf5(N, filename, compression='gzip', metadata=None):
+    """Write DisNetManager data to HDF5 file
+
+    File layout:
+        /                attrs: version, plus user metadata
+        /cell            datasets: h (3,3), origin (3,), is_periodic (3,)
+        /nodes           datasets: tags (N,2), positions (N,3), constraints (N,1)
+        /segs            datasets: nodeids (M,2), burgers (M,3), planes (M,3)
+    Each node/seg dataset carries a 'columns' attribute labeling its columns.
+
+    metadata: optional dict of global metadata stored as root attributes,
+        e.g. {'temperature': 300.0, 'material': 'Cu', 'step': 8000}.
+        Values must be strings, numbers, booleans, or lists/arrays of them.
+        The keys 'version', 'nodes_attr' and 'segs_attr' are reserved.
+    """
+    h5py = _import_h5py()
+
+    # Validate metadata before creating the file so that a bad value
+    # does not leave a partially written file behind
+    metadata = {} if metadata is None else dict(metadata)
+    for key, value in metadata.items():
+        if not isinstance(key, str):
+            raise TypeError(f"write_hdf5: metadata key {key!r} must be a string")
+        if key in ('code', 'version'):
+            raise ValueError(f"write_hdf5: metadata key '{key}' is reserved")
+        if value is None or np.asarray(value).dtype == object:
+            raise TypeError(f"write_hdf5: metadata value for '{key}' has "
+                            f"unsupported type {type(value).__name__}")
+
+    data = N.export_data()
+    columns = {
+        'nodes': {
+            'tags': ['domain', 'index'],
+            'positions': ['x', 'y', 'z'],
+            'constraints': ['constraint'],
+        },
+        'segs': {
+            'nodeids': ['node1', 'node2'],
+            'burgers': ['bx', 'by', 'bz'],
+            'planes': ['nx', 'ny', 'nz'],
+        },
+    }
+    with h5py.File(filename, 'w') as f:
+        f.attrs['code'] = 'OpenDiS'
+        f.attrs['version'] = '1.0'
+        for key, value in metadata.items():
+            f.attrs[key] = value
+
+        cell = f.create_group('cell')
+        cell.create_dataset('h', data=np.asarray(data['cell']['h'], dtype=float))
+        cell.create_dataset('origin', data=np.asarray(data['cell']['origin'], dtype=float))
+        cell.create_dataset('is_periodic', data=np.asarray(data['cell']['is_periodic'], dtype=bool))
+
+        for group in ['nodes', 'segs']:
+            g = f.create_group(group)
+            for key, val in data[group].items():
+                val = np.asarray(val)
+                # compression requires chunking, which fails on empty arrays
+                comp = compression if val.size > 0 else None
+                dset = g.create_dataset(key, data=val, compression=comp)
+                if key in columns[group]:
+                    dset.attrs['columns'] = columns[group][key]
+
+def read_hdf5(filename, return_metadata=False):
+    """Read DisNetManager data from HDF5 file
+
+    If return_metadata is True, returns (N, metadata) where metadata is
+    the dict of user metadata passed to write_hdf5. Numpy scalars are
+    converted to Python scalars and string arrays to lists of str.
+    """
+    h5py = _import_h5py()
+    with h5py.File(filename, 'r') as f:
+        version = f.attrs['version']
+        if isinstance(version, bytes): version = version.decode()
+        if version != '1.0':
+            raise ValueError("read_hdf5: version not supported")
+        metadata = {key: _attr_to_python(value) for key, value in f.attrs.items()}
+        data = {
+            'cell': {
+                'h': f['cell/h'][()],
+                'origin': f['cell/origin'][()],
+                'is_periodic': [bool(p) for p in f['cell/is_periodic'][()]],
+            },
+            'nodes': {key: f['nodes'][key][()] for key in f['nodes']},
+            'segs': {key: f['segs'][key][()] for key in f['segs']},
+        }
+    int_fields = ['tags', 'constraints', 'nodeids']
+    for group in ['nodes', 'segs']:
+        for key in data[group]:
+            dtype = int if key in int_fields else float
+            data[group][key] = np.asarray(data[group][key], dtype=dtype)
+
+    G = ExaDisNet().import_data(data)
+    N = DisNetManager(G)
+    if return_metadata:
+        return N, metadata
+    return N

@@ -1623,6 +1623,10 @@ void CollisionRetroactive::retroactive_collision(System* system)
             //check_node_plane_violation(network, conn, mergenode2, "before merge collision");
             
             // Merge nodes
+            if (network->nodes[mergenode2].constraint != UNCONSTRAINED) {
+                std::swap(mergenode1, mergenode2);
+                std::swap(vmn1, vmn2);
+            }
             bool merge_error = network->merge_nodes_position(mergenode1, mergenode2, newpos, system->dEp);
             nmerge++;
             
@@ -1799,6 +1803,10 @@ void CollisionRetroactive::retroactive_collision(System* system)
                 //check_node_plane_violation(network, conn, mergenode1, "before merge hinge collision");
                 //check_node_plane_violation(network, conn, mergenode2, "before merge hinge collision");
                 
+                if (network->nodes[mergenode2].constraint != UNCONSTRAINED) {
+                    std::swap(mergenode1, mergenode2);
+                    std::swap(vmn1, vmn2);
+                }
                 bool merge_error = network->merge_nodes_position(mergenode1, mergenode2, newpos, system->dEp);
                 nmerge++;
                 
@@ -1976,7 +1984,7 @@ void CollisionRetroactive::retroactive_collision_parallel(System* system)
         Vec3 p2 = network->cell.pbc_position(p1, network->nodes[n2].pos);
         Vec3 l12 = p1-p2;
             
-        Vec3 p3 = network->cell.pbc_position(p1, network->nodes[n3].pos);
+        Vec3 p3 = network->nodes[n3].pos; // no need to pbc wrt segment 12 here
         Vec3 p4 = network->cell.pbc_position(p3, network->nodes[n4].pos);
         Vec3 l34 = p3-p4;
         
@@ -2094,6 +2102,10 @@ void CollisionRetroactive::retroactive_collision_parallel(System* system)
         //check_node_plane_violation(network, conn, mergenode2, "before merge collision");
         
         // Merge nodes
+        if (network->nodes[mergenode2].constraint != UNCONSTRAINED) {
+            std::swap(mergenode1, mergenode2);
+            std::swap(vmn1, vmn2);
+        }
         bool merge_error = network->merge_nodes_position(mergenode1, mergenode2, newpos, system->dEp);
         nmerge++;
         
@@ -2273,6 +2285,10 @@ void CollisionRetroactive::retroactive_collision_parallel(System* system)
                 //check_node_plane_violation(network, conn, mergenode1, "before merge hinge collision");
                 //check_node_plane_violation(network, conn, mergenode2, "before merge hinge collision");
                 
+                if (network->nodes[mergenode2].constraint != UNCONSTRAINED) {
+                    std::swap(mergenode1, mergenode2);
+                    std::swap(vmn1, vmn2);
+                }
                 bool merge_error = network->merge_nodes_position(mergenode1, mergenode2, newpos, system->dEp);
                 nmerge++;
                 

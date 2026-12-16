@@ -42,7 +42,7 @@ struct Params {
     void set_default_params() {
         burgmag = -1.0;
         MU = -1.0;
-        MU = -1.0;
+        NU = -1.0;
         a = -1.0;
         maxseg = -1.0;
         minseg = -1.0;
@@ -54,7 +54,7 @@ struct Params {
         split3node = 1;
     }
     
-    void check_params() {
+    void check_params(bool verbose=true) {
         if (burgmag <= 0.0)
             ExaDiS_fatal("Error: invalid parameter value of burgmag (%f)\n", burgmag);
         if (MU <= 0.0 || NU < 0.0 || a <= 0.0)
@@ -66,15 +66,15 @@ struct Params {
         
         if (rtol <= 0.0) {
             rtol = 0.25 * a;
-            ExaDiS_log("Setting rtol to %f\n", rtol);
+            if (verbose) ExaDiS_log("Setting rtol to %f\n", rtol);
         }
         if (rann <= 0.0) {
             rann = 2.0 * rtol;
-            ExaDiS_log("Setting rann to %f\n", rann);
+            if (verbose) ExaDiS_log("Setting rann to %f\n", rann);
         }
         if (minseg <= 0.0) {
             minseg = sqrt(8 * rtol * maxseg / sqrt(3.0));
-            ExaDiS_log("Setting minseg to %f\n", minseg);
+            if (verbose) ExaDiS_log("Setting minseg to %f\n", minseg);
         }
     }
     

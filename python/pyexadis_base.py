@@ -11,7 +11,7 @@ bertin1@llnl.gov
 import os, time
 import numpy as np
 
-from typing import Tuple
+from typing import Tuple, List, Union
 Tag = Tuple[int, int]
 
 import pyexadis
@@ -49,6 +49,8 @@ except ImportError:
 from enum import IntEnum
 class NodeConstraints(IntEnum):
     UNCONSTRAINED = 0
+    CORNER_NODE = 1
+    SURFACE_NODE = 6
     PINNED_NODE = 7
 
 try:
@@ -260,6 +262,7 @@ class CalForce:
             force_list = get_module_arg('CalForce::'+self.force_mode, kwargs, 'force_list')
             if len(force_list) == 0:
                 raise ValueError("CalForce::GLOBAL_MODEL: empty list of forces")
+            self.force_list = force_list
             fparams = {}
             for key, val in force_list.items():
                 if key in ['FORCE_LINE_TENSION', 'FORCE_CORE_SELF_PKEXT']:
@@ -295,7 +298,8 @@ class CalForce:
         self.force.pre_compute_force(G.net)
         return state
     
-    def OneNodeForce(self, N: DisNetManager, state: dict, tag: Tag, update_state=True) -> np.array:
+    def OneNodeForce(self, N: DisNetManager, state: dict, tag: Tag,
+                     update_state=True, match_global=False) -> np.array:
         applied_stress = state["applied_stress"]
         G = N.get_disnet(ExaDisNet)
         # find node index
@@ -304,7 +308,7 @@ class CalForce:
         if ind.size != 1:
             raise ValueError("Cannot find node tag (%d,%d) in OneNodeForce" % tuple(tag))
         # compute node force
-        f = self.force.compute_node_force(G.net, ind[0], applied_stress=applied_stress)
+        f = self.force.compute_node_force(G.net, ind[0], applied_stress=applied_stress, match_global=match_global)
         f = np.array(f)
         # update force dictionary if needed
         if update_state:
@@ -396,7 +400,7 @@ class MobilityLaw:
             else:
                 state["nodevels"] = np.array([v])
                 state["nodeveltags"] = np.array([tag])
-        return f
+        return v
 
 
 class MobilityLawPython:
@@ -709,6 +713,7 @@ class SimulateNetwork:
                  plot_pause_seconds: float=None,
                  write_freq: int=None,
                  write_dir: str='',
+                 write_format: Union[str, List[str]]= ['data'],
                  exadis_plastic_strain: bool=True,
                  **kwargs) -> None:
         self.calforce = calforce
@@ -732,6 +737,9 @@ class SimulateNetwork:
         self.write_dir = write_dir
         if self.write_dir and not os.path.exists(self.write_dir):
             os.makedirs(self.write_dir)
+        self.write_format = write_format
+        if isinstance(self.write_format, str):
+            self.write_format = [self.write_format]
         self.restart = kwargs.get("restart", None)
         
         self.num_steps = kwargs.get('num_steps', None)
@@ -751,9 +759,28 @@ class SimulateNetwork:
         """write_results: write simulation results into a file
         """
         if len(self.results) > 0:
-            with open('%s/stress_strain_dens.dat'%self.write_dir, 'w') as f:
+            with open(os.path.join(self.write_dir, 'stress_strain_dens.dat'), 'w') as f:
                 f.write('# Step Strain Stress Density Walltime\n')
                 np.savetxt(f, np.array(self.results), fmt='%d %e %e %e %e')
+
+    def write_config(self, N: DisNetManager, state: dict, basename=None):
+        """write_config: write current dislocation configuration into a file
+        """
+        from pyexadis_utils import write_data, write_vtk, write_ca, write_hdf5
+        if basename is None:
+            basename = f"config.{state['istep']}"
+        for file_format in self.write_format:
+            if file_format.lower() in ['data', 'paradis']:
+                write_data(N, os.path.join(self.write_dir, f"{basename}.data"))
+            elif file_format.lower() == 'ca':
+                write_ca(N, os.path.join(self.write_dir, f"{basename}.ca"),
+                         crystal=state["crystal"], Rorient=state["Rorient"] if "Rorient" in state else np.eye(3))
+            elif file_format.lower() == 'vtk':
+                write_vtk(N, os.path.join(self.write_dir, f"{basename}.vtk"))
+            elif file_format.lower() in ['hdf5', 'h5']:
+                write_hdf5(N, os.path.join(self.write_dir, f"{basename}.h5"))
+            elif file_format.lower() == 'json' and hasattr(N, "write_json"):
+                N.write_json(os.path.join(self.write_dir, f"{basename}.json"))
     
     def save_old_nodes(self, N: DisNetManager, state: dict):
         """save_old_nodes: save current nodal positions
@@ -789,9 +816,9 @@ class SimulateNetwork:
             r3 = np.array(cell.closest_image(Rref=r1, R=rold[segsnid[:,0]]))
             r4 = np.array(cell.closest_image(Rref=r3, R=rold[segsnid[:,1]]))
             n = 0.5*np.cross(r2-r3, r1-r4)
-            P = np.multiply(n[:,[0,0,0,1,1,1,2,2,2]], burgs[:,[0,1,2,0,1,2,0,1,2]]) # xx,yy,zz,yz,xz,xy
-            dEp = 0.5/vol*np.sum(P[:,[0,4,8,5,2,1]] + P[:,[0,4,8,7,6,3]], axis=0) # yz,xz,xy
-            dWp = 0.5/vol*np.sum(P[:,[5,2,1]] - P[:,[7,6,3]], axis=0)
+            P = np.multiply(n[:,[0,0,0,1,1,1,2,2,2]], burgs[:,[0,1,2,0,1,2,0,1,2]])
+            dEp = 0.5/vol*np.sum(P[:,[0,4,8,5,2,1]] + P[:,[0,4,8,7,6,3]], axis=0) # xx,yy,zz,yz,xz,xy
+            dWp = 0.5/vol*np.sum(P[:,[5,2,1]] - P[:,[7,6,3]], axis=0) # yz,xz,xy
             state["density"] = np.linalg.norm(r2-r1, axis=1).sum()/vol/self.burgmag**2
             
         state["dEp"] = dEp
@@ -848,9 +875,12 @@ class SimulateNetwork:
         
         if self.rotation:
             from scipy.spatial.transform import Rotation
-            R = Rotation.from_euler('xyz', np.array([1.,-1.,1.])*dWp).as_matrix()
-            edir = np.matmul(R, state["edir"])
+            Rspin = Rotation.from_euler('xyz', np.array([1.,-1.,1.])*dWp).as_matrix()
+            edir = np.matmul(Rspin, state["edir"])
             state["edir"] = edir / np.linalg.norm(edir)
+            # Rotate stress
+            S = np.array(state["applied_stress"][[0,5,4,5,1,3,4,3,2]]).reshape(3,3)
+            state["applied_stress"] = np.matmul(Rspin, np.matmul(S, Rspin.T)).ravel()[[0,4,8,5,2,1]] # xx,yy,zz,yz,xz,xy
         
         if self.loading_mode == 'strain_rate':
             A0 = np.outer(state["edir"], state["edir"])
@@ -901,7 +931,7 @@ class SimulateNetwork:
         """
         if self.write_freq != None:
             if state["istep"] % self.write_freq == 0:
-                N.get_disnet(ExaDisNet).write_data(os.path.join(self.write_dir, 'config.%d.data'%state["istep"]))
+                self.write_config(N, state)
                 # dump current results into file
                 if self.print_freq != None: self.write_results()
     
@@ -958,13 +988,15 @@ class SimulateNetwork:
         
         if self.vis != None and self.plot_freq != None:
             self.vis.plot_disnet(N, state=state, trim=True, block=False)
-            
-        if self.write_freq != None:
-            N.get_disnet(ExaDisNet).write_data(os.path.join(self.write_dir, 'config.0.data'))
         
         # time stepping
-        self.tstep = state["istep"] if "istep" in state else 0
+        if not "istep" in state:
+            state["istep"] = 0
+        self.tstep = state["istep"]
         self.stop_step = self.tstep + self.num_steps if self.num_steps is not None else self.max_step
+
+        if self.write_freq != None:
+            self.write_config(N, state)
         
         while self.iterate(N, state):
             state["istep"] = self.tstep
@@ -994,8 +1026,11 @@ class SimulateNetworkPerf(SimulateNetwork):
         self.max_time = kwargs.get('max_time', None)
         self.max_walltime = kwargs.get('max_walltime', None)
         self.out_props = kwargs.get('out_props', None)
-        
+
+        if "data" in self.write_format:
+            self.write_format.remove("data")
         self.write_freq_dt = kwargs.get('write_freq_dt', None)
+        self.write_file_time = 0.0
         self.oprecwritefreq = kwargs.get('oprecwritefreq', 0)
         self.oprecfilefreq = kwargs.get('oprecfilefreq', 0)
         self.oprecposfreq = kwargs.get('oprecposfreq', 0)
@@ -1030,6 +1065,19 @@ class SimulateNetworkPerf(SimulateNetwork):
         ctrl.oprecfilefreq = self.oprecfilefreq
         ctrl.oprecposfreq = self.oprecposfreq
         return ctrl
+
+    def write_config(self, N: DisNetManager, state: dict):
+        """write_config: write current dislocation configuration into a file
+        """
+        if self.write_freq != None and len(self.write_format) > 0:
+            write = False
+            if self.write_freq_dt != None:
+                write = (state["time"] >= self.write_file_time + self.write_freq_dt)
+            else:
+                write = (state["istep"] % self.write_freq == 0)
+            if write or state["istep"] == 0:
+                super().write_config(N, state)
+                self.write_file_time = state["time"]
     
     def run(self, N: DisNetManager, state: dict):
         """run: run DDD simulation
@@ -1096,10 +1144,18 @@ class SimulateNetworkPerf(SimulateNetwork):
         
         # initialize simulation
         driver.initialize(ctrl)
+        state = driver.update_state(state)
+        
+        if self.write_freq != None:
+            self.write_config(N, state)
         
         # time stepping
         while stepper.iterate(driver):
+            # step
             driver.step(ctrl)
+            # optional config output
+            state_copy = driver.update_state(state)
+            self.write_config(N, state_copy)
         
         # update state dictionary
         state = driver.update_state(state)

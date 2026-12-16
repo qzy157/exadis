@@ -36,20 +36,24 @@
 #ifdef EXADIS_PYBIND
     #include <pybind11/pybind11.h>
     namespace py = pybind11;
-    using Dict = py::dict;
-    namespace dict {
-        template<typename T>
-        inline T get_val(const py::handle& obj) { return py::cast<T>(obj); }
-        inline std::string get_key(const py::handle& obj) { return get_val<std::string>(obj); }
+    namespace ExaDiS {
+        using Dict = py::dict;
+        namespace dict {
+            template<typename T>
+            inline T get_val(const py::handle& obj) { return py::cast<T>(obj); }
+            inline std::string get_key(const py::handle& obj) { return get_val<std::string>(obj); }
+        }
     }
 #else
     #include <map>
     #include <any>
-    using Dict = std::map<std::string, std::any>;
-    namespace dict {
-        template<typename T>
-        inline T get_val(const std::any& obj) { return std::any_cast<T>(obj); }
-        inline std::string get_key(const std::string& key) { return key; }
+    namespace ExaDiS {
+        using Dict = std::map<std::string, std::any>;
+        namespace dict {
+            template<typename T>
+            inline T get_val(const std::any& obj) { return std::any_cast<T>(obj); }
+            inline std::string get_key(const std::string& key) { return key; }
+        }
     }
 #endif
 
@@ -402,6 +406,8 @@ namespace Kokkos { //reduction identity must be defined in Kokkos namespace
  *-------------------------------------------------------------------------*/
 #include <Kokkos_Random.hpp>
 
+namespace ExaDiS {
+
 struct RandomGenerator {
     Kokkos::Random_XorShift64_Pool<Kokkos::Serial> random_pool_serial;
     Kokkos::Random_XorShift64_Pool<Kokkos::DefaultExecutionSpace> random_pool_device;
@@ -444,6 +450,8 @@ struct RandomGenerator {
     }
 };
 
+} // namespace ExaDiS
+
 /*---------------------------------------------------------------------------
  *
  *    Struct:       SortView
@@ -455,6 +463,8 @@ struct RandomGenerator {
 #include <thrust/device_ptr.h>
 #include <thrust/sort.h>
 #endif
+
+namespace ExaDiS {
 
 template <class ExecutionSpace = Kokkos::DefaultExecutionSpace>
 struct SortView
@@ -515,5 +525,7 @@ struct SortViewByKey<Kokkos::Cuda>
     }
 };
 #endif
+
+} // namespace ExaDiS
 
 #endif

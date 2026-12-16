@@ -199,6 +199,7 @@ struct ExaDisNet {
     int number_of_nodes() { return system->Nnodes_total(); }
     int number_of_segs() { return system->Nsegs_total(); }
     bool is_sane() { return system->get_serial_network()->sanity_check(); }
+    void set_cell(Cell& cell) { system->get_serial_network()->cell = cell; }
     
     Cell get_cell() { return system->net_mngr->get_cell(); }
     std::vector<std::vector<double> > get_nodes_array() { return system->get_serial_network()->get_nodes_array(); }
@@ -214,7 +215,9 @@ struct ExaDisNet {
     Crystal* get_crystal() { return &system->crystal; }
     SerialDisNet* get_serial_network() { return system->get_serial_network(); }
     
-    SerialDisNet::DisLinks physical_links() { return system->get_serial_network()->physical_links(); }
+    SerialDisNet::DisLinks physical_links(std::vector<int> physical_nodes) {
+        return system->get_serial_network()->physical_links(physical_nodes);
+    }
     
     void write_data(std::string filename) { system->get_serial_network()->write_data(filename); }
 };
@@ -289,15 +292,18 @@ struct ForceBind {
         return forces;
     }
     Vec3 compute_node_force(ExaDisNet& disnet, int i, 
-                            std::vector<double> applied_stress) {
+                            std::vector<double> applied_stress,
+                            bool match_global) {
         System* system = disnet.adjust_system(params);
         system->extstress = Mat33().voigt(applied_stress.data());
+        system->node_force_matches_compute = match_global; // set node_force() behavior
         // Warning: the user must ensure the pre_compute is up-to-date...
         if (!pre_computed) {
             force->pre_compute(system);
             pre_computed = true;
         }
         Vec3 f = force->node_force(system, i);
+        system->node_force_matches_compute = false; // reset default behavior
         return f;
     }
 };
@@ -346,6 +352,7 @@ struct MobilityBind {
     MobilityBind(Mobility* _mobility, Params _params) : 
     mobility(_mobility), params(_params) {}
     std::string name() { return std::string(mobility->name()); }
+    bool non_linear() { return mobility->non_linear; }
     void compute(SystemBind& sysbind) { mobility->compute(sysbind.system); }
 };
 
@@ -377,7 +384,7 @@ public:
 template<class M>
 MobilityBind make_mobility(Params& params, py::dict mobparams)
 {
-    params.check_params();
+    params.check_params(false);
     System* system = make_system(new SerialDisNet(), Crystal(params.crystal), params);
     
     Mobility* mobility = new M(system, mobparams);
